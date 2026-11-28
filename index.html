@@ -83,9 +83,7 @@
             color: #991b1b;
             font-weight: bold;
         }
-        .video-container {
-            position: relative;
-            text-align: center;
+        .video-wrap {
             margin: 12px 0;
             background: #000;
             border-radius: 8px;
@@ -93,20 +91,10 @@
         }
         video {
             width: 100%;
-            max-width: 440px;
+            max-height: 360px;
             display: block;
             margin: 0 auto;
             background: #000;
-        }
-        canvas {
-            position: absolute;
-            top: 0;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 100%;
-            max-width: 440px;
-            height: 100%;
-            pointer-events: none;
         }
         .q-list {
             display: flex;
@@ -217,9 +205,8 @@
         <!-- カメラ表示エリア -->
         <div id="cameraArea" style="display: none; margin-top: 14px;">
             <div id="cameraTargetTitle" style="font-weight: bold; text-align: center; margin-bottom: 6px;"></div>
-            <div class="video-container">
-                <video id="video" playsinline autoplay muted></video>
-                <canvas id="canvas"></canvas>
+            <div class="video-wrap">
+                <video id="video" playsinline muted></video>
             </div>
             <button type="button" class="secondary" style="width: 100%;" onclick="stopScanner()">⏹ カメラを停止</button>
         </div>
@@ -270,14 +257,15 @@
         // ZXing / カメラ状態
         const reader = new ZXing.QRCodeReader();
         const video = document.getElementById("video");
-        const canvas = document.getElementById("canvas");
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        const workCanvas = document.createElement("canvas");
+        const workCtx = workCanvas.getContext("2d", { willReadFrequently: true });
 
         let stream = null;
         let isScanning = false;
         let scanTarget = null; // "questions" | "encrypted"
-        let scanFrameCount = 0;
-        const CROP_RATIOS = [0.4, 1.0, 0.3, 0.65, 0.5, 0.75];
+        let loopHandle = null;
+        let useVideoFrameCallback = false;
+        let isDecodingFrame = false;
 
         // 読み取りデータ・復号状態
         let loadedQuestions = [];
@@ -338,37 +326,27 @@
             }, AUTO_WIPE_SECONDS * 1000);
         }
 
-        function isPointInPolygon(px, py, polygon) {
-            let inside = false;
-            for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-                const xi = polygon[i].x, yi = polygon[i].y;
-                const xj = polygon[j].x, yj = polygon[j].y;
-                const intersect = ((yi > py) !== (yj > py)) &&
-                    (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
-                if (intersect) inside = !inside;
+        function scheduleNextScan() {
+            if (!isScanning) return;
+            if (useVideoFrameCallback && typeof video.requestVideoFrameCallback === "function") {
+                loopHandle = video.requestVideoFrameCallback(() => {
+                    scanFrame();
+                });
+            } else {
+                loopHandle = requestAnimationFrame(scanFrame);
             }
-            return inside;
         }
 
-        function drawCrosshair(centerX, centerY) {
-            const size = 20;
-            ctx.strokeStyle = "#FFFFFF";
-            ctx.lineWidth = 3;
-
-            ctx.beginPath();
-            ctx.moveTo(centerX - size, centerY);
-            ctx.lineTo(centerX + size, centerY);
-            ctx.stroke();
-
-            ctx.beginPath();
-            ctx.moveTo(centerX, centerY - size);
-            ctx.lineTo(centerX, centerY + size);
-            ctx.stroke();
-
-            ctx.fillStyle = "#FFFFFF";
-            ctx.beginPath();
-            ctx.arc(centerX, centerY, 4, 0, Math.PI * 2);
-            ctx.fill();
+        function cancelScheduledScan() {
+            if (loopHandle === null) return;
+            if (useVideoFrameCallback && typeof video.cancelVideoFrameCallback === "function") {
+                try {
+                    video.cancelVideoFrameCallback(loopHandle);
+                } catch (_) {}
+            } else {
+                cancelAnimationFrame(loopHandle);
+            }
+            loopHandle = null;
         }
 
         async function startScan(target) {
@@ -376,21 +354,19 @@
             wipeSecret("QRコードを読み込み中のため表示を消去しました。");
 
             scanTarget = target;
-            scanFrameCount = 0;
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-
+            isDecodingFrame = false;
             document.getElementById("cameraArea").style.display = "block";
             document.getElementById("cameraTargetTitle").textContent =
                 target === "questions"
-                    ? "① 秘密の質問30個QRを十字に合わせてください"
-                    : "② 暗号化マスターパスワードQRを十字に合わせてください";
+                    ? "① 秘密の質問30個QRをカメラに映してください"
+                    : "② 暗号化マスターパスワードQRをカメラに映してください";
 
             if (target === "questions") {
                 loadedQuestions = [];
-                setStatus("qStatus", "idle", "カメラで読み取り中...");
+                setStatus("qStatus", "idle", "カメラ起動中...");
             } else {
                 loadedEncryptedPayload = "";
-                setStatus("encStatus", "idle", "カメラで読み取り中...");
+                setStatus("encStatus", "idle", "カメラ起動中...");
             }
             updateDecryptButtonState();
 
@@ -399,23 +375,32 @@
                     video: { facingMode: { ideal: "environment" } },
                     audio: false
                 });
-                video.srcObject = stream;
+
                 isScanning = true;
+                video.srcObject = stream;
+
+                await new Promise((resolve) => {
+                    if (video.readyState >= 1) {
+                        resolve();
+                    } else {
+                        const onMeta = () => {
+                            video.removeEventListener("loadedmetadata", onMeta);
+                            resolve();
+                        };
+                        video.addEventListener("loadedmetadata", onMeta);
+                    }
+                });
 
                 await video.play();
 
-                const waitForVideoReady = () => {
-                    if (!isScanning) return;
-                    if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-                        canvas.width = video.videoWidth;
-                        canvas.height = video.videoHeight;
-                        ctx.clearRect(0, 0, canvas.width, canvas.height);
-                        requestAnimationFrame(scanFrame);
-                    } else {
-                        requestAnimationFrame(waitForVideoReady);
-                    }
-                };
-                requestAnimationFrame(waitForVideoReady);
+                if (target === "questions") {
+                    setStatus("qStatus", "idle", "QRコードをカメラに映してください...");
+                } else {
+                    setStatus("encStatus", "idle", "QRコードをカメラに映してください...");
+                }
+
+                useVideoFrameCallback = typeof video.requestVideoFrameCallback === "function";
+                scheduleNextScan();
             } catch (err) {
                 stopScanner();
                 const msg = `カメラ起動失敗: ${err.message || err}`;
@@ -430,6 +415,9 @@
         function stopScanner() {
             isScanning = false;
             scanTarget = null;
+            isDecodingFrame = false;
+            cancelScheduledScan();
+
             if (stream) {
                 stream.getTracks().forEach(track => track.stop());
                 stream = null;
@@ -438,100 +426,71 @@
             document.getElementById("cameraArea").style.display = "none";
         }
 
+        function decodeWithZxing(imageData) {
+            const rgba = imageData.data;
+            const width = imageData.width;
+            const height = imageData.height;
+
+            const luminances = new Uint8Array(width * height);
+            for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+                luminances[j] = (rgba[i] * 19595 + rgba[i + 1] * 38470 + rgba[i + 2] * 7471) >> 16;
+            }
+
+            const luminanceSource = new ZXing.RGBLuminanceSource(luminances, width, height);
+            const binaryBitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(luminanceSource));
+
+            try {
+                const res = reader.decode(binaryBitmap);
+                if (res && typeof res.text === "string") return res.text;
+            } catch (_) {}
+
+            try {
+                const invBitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(luminanceSource.invert()));
+                const res = reader.decode(invBitmap);
+                if (res && typeof res.text === "string") return res.text;
+            } catch (_) {}
+
+            return null;
+        }
+
         function scanFrame() {
             if (!isScanning) return;
 
-            if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
-                requestAnimationFrame(scanFrame);
-                return;
-            }
-
-            if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-                canvas.width = video.videoWidth;
-                canvas.height = video.videoHeight;
-            }
-
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-            const centerX = canvas.width / 2;
-            const centerY = canvas.height / 2;
-            const currentRatio = CROP_RATIOS[scanFrameCount % CROP_RATIOS.length];
-            scanFrameCount++;
-
-            let scanWidth, scanHeight, cropX, cropY;
-            if (currentRatio < 1.0) {
-                scanWidth = Math.floor(canvas.width * currentRatio);
-                scanHeight = Math.floor(canvas.height * currentRatio);
-                cropX = Math.floor(centerX - scanWidth / 2);
-                cropY = Math.floor(centerY - scanHeight / 2);
-            } else {
-                scanWidth = canvas.width;
-                scanHeight = canvas.height;
-                cropX = 0;
-                cropY = 0;
-            }
-
-            const targetImageData = ctx.getImageData(cropX, cropY, scanWidth, scanHeight);
-            let code = jsQR(targetImageData.data, scanWidth, scanHeight);
-
-            if (!code) {
-                const invertedData = new Uint8ClampedArray(targetImageData.data.length);
-                for (let i = 0; i < targetImageData.data.length; i += 4) {
-                    invertedData[i]     = 255 - targetImageData.data[i];
-                    invertedData[i + 1] = 255 - targetImageData.data[i + 1];
-                    invertedData[i + 2] = 255 - targetImageData.data[i + 2];
-                    invertedData[i + 3] = targetImageData.data[i + 3];
-                }
-                code = jsQR(invertedData, scanWidth, scanHeight);
-            }
-
-            let isTargeted = false;
-            if (code) {
-                const loc = code.location;
-                const polygon = [
-                    { x: loc.topLeftCorner.x + cropX, y: loc.topLeftCorner.y + cropY },
-                    { x: loc.topRightCorner.x + cropX, y: loc.topRightCorner.y + cropY },
-                    { x: loc.bottomRightCorner.x + cropX, y: loc.bottomRightCorner.y + cropY },
-                    { x: loc.bottomLeftCorner.x + cropX, y: loc.bottomLeftCorner.y + cropY }
-                ];
-                isTargeted = isPointInPolygon(centerX, centerY, polygon);
-            }
-
-            if (isTargeted) {
+            if (!isDecodingFrame && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+                isDecodingFrame = true;
                 try {
-                    const fullImageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-                    const rgba = fullImageData.data;
-                    const width = fullImageData.width;
-                    const height = fullImageData.height;
-
-                    const luminances = new Uint8Array(width * height);
-                    for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
-                        luminances[j] = (rgba[i] * 19595 + rgba[i + 1] * 38470 + rgba[i + 2] * 7471) >> 16;
+                    const width = video.videoWidth;
+                    const height = video.videoHeight;
+                    if (workCanvas.width !== width || workCanvas.height !== height) {
+                        workCanvas.width = width;
+                        workCanvas.height = height;
                     }
 
-                    const luminanceSource = new ZXing.RGBLuminanceSource(luminances, width, height);
-                    const binaryBitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(luminanceSource));
+                    workCtx.drawImage(video, 0, 0, width, height);
+                    const imageData = workCtx.getImageData(0, 0, width, height);
 
-                    let result = null;
-                    try {
-                        result = reader.decode(binaryBitmap);
-                    } catch (e1) {
-                        try {
-                            result = reader.decode(
-                                new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(luminanceSource.invert()))
-                            );
-                        } catch (e2) {}
+                    // 1. まず jsQR で高速チェック
+                    const qrCode = jsQR(imageData.data, width, height);
+                    if (qrCode && typeof qrCode.data === "string" && qrCode.data.length > 0) {
+                        // 漢字モード等を確実に扱うため ZXing でも再デコードを試行し、取れなければ jsQR の結果を使う
+                        const zxingText = decodeWithZxing(imageData);
+                        onQrDecoded(zxingText !== null ? zxingText : qrCode.data);
+                        return;
                     }
 
-                    if (result && typeof result.text === "string") {
-                        onQrDecoded(result.text);
+                    // 2. jsQR で見つからない場合は ZXing で直接デコード
+                    const zxingText = decodeWithZxing(imageData);
+                    if (zxingText !== null) {
+                        onQrDecoded(zxingText);
                         return;
                     }
                 } catch (_) {}
+                finally {
+                    isDecodingFrame = false;
+                }
             }
 
-            drawCrosshair(centerX, centerY);
-            requestAnimationFrame(scanFrame);
+            scheduleNextScan();
         }
 
         function onQrDecoded(decodedText) {
