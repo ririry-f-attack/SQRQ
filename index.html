@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>秘密の質問 マスターパスワード復号ツール</title>
-  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/umd/zxing-browser.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/hash-wasm@4.12.0/dist/argon2.umd.min.js"></script>
   <style>
     :root {
@@ -84,16 +84,55 @@
       background: #fafbfc;
     }
 
-    .qr-box label {
+    .qr-title {
       display: block;
       font-weight: 600;
       font-size: 0.9rem;
-      margin-bottom: 6px;
+      margin-bottom: 8px;
+    }
+
+    .qr-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .fallback-label {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 2px;
     }
 
     input[type="file"] {
       width: 100%;
-      font-size: 0.85rem;
+      font-size: 0.82rem;
+    }
+
+    .camera-panel {
+      margin-top: 14px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #0d1117;
+      color: #e6edf3;
+    }
+
+    .camera-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+
+    video {
+      width: 100%;
+      max-height: 320px;
+      border-radius: 6px;
+      background: #000;
+      display: block;
     }
 
     .status {
@@ -165,8 +204,8 @@
     }
 
     button {
-      padding: 10px 16px;
-      font-size: 0.95rem;
+      padding: 9px 14px;
+      font-size: 0.9rem;
       font-weight: 600;
       border: 1px solid var(--border);
       border-radius: 8px;
@@ -227,21 +266,40 @@
 <body>
   <div class="container">
     <h1>秘密の質問 マスターパスワード復号ツール</h1>
-    <p class="subtitle">外部サーバーへデータは送信されません。ブラウザ上のみで Argon2id + AES-GCM 復号を行います。</p>
+    <p class="subtitle">外部サーバーへデータは送信されません。カメラまたは画像からQRを読み取り、ブラウザ上で復号します。</p>
 
     <section class="card">
-      <h2>1. QRコード画像（2枚）を読み込む</h2>
+      <h2>1. QRコード（2枚）をカメラで読み取る</h2>
       <div class="qr-grid">
         <div class="qr-box">
-          <label for="qrQuestionsInput">① 秘密の質問30個（漢字モード）</label>
-          <input id="qrQuestionsInput" type="file" accept="image/*" />
+          <span class="qr-title">① 秘密の質問30個（漢字モード）</span>
+          <div class="qr-actions">
+            <button id="scanQuestionsBtn" type="button" class="primary">カメラで読み取る（①）</button>
+            <span class="fallback-label">または画像ファイルを選択：</span>
+            <input id="qrQuestionsInput" type="file" accept="image/*" />
+          </div>
           <div id="questionsStatus" class="status idle">未読み込み</div>
         </div>
 
         <div class="qr-box">
-          <label for="qrEncryptedInput">② 暗号化マスターパスワード</label>
-          <input id="qrEncryptedInput" type="file" accept="image/*" />
+          <span class="qr-title">② 暗号化マスターパスワード</span>
+          <div class="qr-actions">
+            <button id="scanEncryptedBtn" type="button" class="primary">カメラで読み取る（②）</button>
+            <span class="fallback-label">または画像ファイルを選択：</span>
+            <input id="qrEncryptedInput" type="file" accept="image/*" />
+          </div>
           <div id="encryptedStatus" class="status idle">未読み込み</div>
+        </div>
+      </div>
+
+      <div id="cameraPanel" class="camera-panel" hidden>
+        <div class="camera-header">
+          <span id="cameraTargetLabel">カメラ起動中...</span>
+          <button id="stopCameraBtn" type="button" class="danger">カメラ停止</button>
+        </div>
+        <video id="cameraVideo" playsinline muted></video>
+        <div id="cameraHint" class="secret-meta" style="margin-top: 8px; margin-bottom: 0;">
+          QRコードを枠内に映してください。読み取ると自動で停止します。
         </div>
       </div>
     </section>
@@ -294,6 +352,18 @@
     let countdownIntervalId = null;
     let remainingSeconds = AUTO_WIPE_SECONDS;
 
+    // カメラ制御用
+    let activeControls = null;
+    let activeStream = null;
+    let scanSessionId = 0;
+
+    const scanQuestionsBtn = document.getElementById("scanQuestionsBtn");
+    const scanEncryptedBtn = document.getElementById("scanEncryptedBtn");
+    const stopCameraBtn = document.getElementById("stopCameraBtn");
+    const cameraPanel = document.getElementById("cameraPanel");
+    const cameraTargetLabel = document.getElementById("cameraTargetLabel");
+    const cameraVideo = document.getElementById("cameraVideo");
+
     const qrQuestionsInput = document.getElementById("qrQuestionsInput");
     const qrEncryptedInput = document.getElementById("qrEncryptedInput");
     const questionsStatus = document.getElementById("questionsStatus");
@@ -312,6 +382,134 @@
     function setStatus(el, type, text) {
       el.className = `status ${type}`;
       el.textContent = text;
+    }
+
+    function stopCamera() {
+      scanSessionId += 1;
+      if (activeControls && typeof activeControls.stop === "function") {
+        try {
+          activeControls.stop();
+        } catch (_) {}
+        activeControls = null;
+      }
+      if (activeStream) {
+        activeStream.getTracks().forEach((track) => track.stop());
+        activeStream = null;
+      }
+      cameraVideo.srcObject = null;
+      cameraPanel.hidden = true;
+    }
+
+    function applyQuestionsPayload(rawText) {
+      const parts = rawText.split(DELIMITER);
+      if (parts.length !== NUM_QUESTIONS) {
+        throw new Error(`質問数が ${parts.length} 個でした（${NUM_QUESTIONS} 個必要です）。文字化けや区切り文字を確認してください。`);
+      }
+      loadedQuestions = parts.map((s) => s.trim());
+      renderQuestionInputs(loadedQuestions);
+      setStatus(questionsStatus, "ok", `読み込み成功：${NUM_QUESTIONS} 問を検出しました。`);
+    }
+
+    function applyEncryptedPayload(rawText) {
+      const trimmed = rawText.trim();
+      if (!trimmed) {
+        throw new Error("空のデータが読み込まれました。");
+      }
+      loadedEncryptedPayload = trimmed;
+      setStatus(encryptedStatus, "ok", `読み込み成功（${trimmed.length} 文字）。`);
+      updateReadyState();
+    }
+
+    async function startCameraScan(target) {
+      if (!window.ZXingBrowser || !window.ZXingBrowser.BrowserQRCodeReader) {
+        throw new Error("QRリーダーライブラリの読み込みに失敗しました。");
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error("このブラウザではカメラAPIが利用できません。画像ファイル選択をお使いください。");
+      }
+
+      stopCamera();
+      const currentSession = scanSessionId;
+
+      wipeSecret("QRコードを読み込み中のため表示を消去しました。");
+      if (target === "questions") {
+        loadedQuestions = [];
+        setStatus(questionsStatus, "idle", "カメラで読み取り中...");
+        cameraTargetLabel.textContent = "① 秘密の質問30個をスキャン中...";
+      } else {
+        loadedEncryptedPayload = "";
+        setStatus(encryptedStatus, "idle", "カメラで読み取り中...");
+        cameraTargetLabel.textContent = "② 暗号化マスターパスワードをスキャン中...";
+      }
+      updateReadyState();
+      cameraPanel.hidden = false;
+
+      const constraints = {
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      };
+
+      try {
+        activeStream = await navigator.mediaDevices.getUserMedia(constraints);
+        if (currentSession !== scanSessionId) {
+          stopCamera();
+          return;
+        }
+
+        const codeReader = new window.ZXingBrowser.BrowserQRCodeReader();
+        activeControls = await codeReader.decodeFromStream(
+          activeStream,
+          cameraVideo,
+          (result, err) => {
+            if (currentSession !== scanSessionId || !result) return;
+            const decodedText = result.getText();
+            stopCamera();
+
+            try {
+              if (target === "questions") {
+                applyQuestionsPayload(decodedText);
+              } else {
+                applyEncryptedPayload(decodedText);
+              }
+            } catch (parseErr) {
+              if (target === "questions") {
+                questionsContainer.innerHTML = `<div class="status err">${parseErr.message}</div>`;
+                setStatus(questionsStatus, "err", `失敗：${parseErr.message}`);
+              } else {
+                setStatus(encryptedStatus, "err", `失敗：${parseErr.message}`);
+              }
+            }
+          }
+        );
+      } catch (err) {
+        stopCamera();
+        const msg = err && err.name === "NotAllowedError"
+          ? "カメラの権限が許可されませんでした。ブラウザの設定からカメラを許可してください。"
+          : `カメラを起動できませんでした（${err.message || err}）。`;
+        if (target === "questions") {
+          setStatus(questionsStatus, "err", msg);
+        } else {
+          setStatus(encryptedStatus, "err", msg);
+        }
+      }
+    }
+
+    async function decodeQrFromImageFile(file) {
+      if (!window.ZXingBrowser || !window.ZXingBrowser.BrowserQRCodeReader) {
+        throw new Error("QRリーダーライブラリの読み込みに失敗しました。");
+      }
+      const codeReader = new window.ZXingBrowser.BrowserQRCodeReader();
+      const url = URL.createObjectURL(file);
+      try {
+        const result = await codeReader.decodeFromImageUrl(url);
+        return result.getText();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
     }
 
     function stopWipeTimers() {
@@ -350,47 +548,6 @@
       wipeTimerId = setTimeout(() => {
         wipeSecret("制限時間（60秒）が経過したため、復号結果を自動消去しました。");
       }, AUTO_WIPE_SECONDS * 1000);
-    }
-
-    function decodeQrFromFile(file) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const img = new Image();
-          img.onload = () => {
-            const canvas = document.createElement("canvas");
-            const ctx = canvas.getContext("2d", { willReadFrequently: true });
-
-            const maxDim = 1600;
-            let width = img.naturalWidth;
-            let height = img.naturalHeight;
-            if (width > maxDim || height > maxDim) {
-              const scale = Math.min(maxDim / width, maxDim / height);
-              width = Math.round(width * scale);
-              height = Math.round(height * scale);
-            }
-
-            canvas.width = width;
-            canvas.height = height;
-            ctx.drawImage(img, 0, 0, width, height);
-
-            const imageData = ctx.getImageData(0, 0, width, height);
-            const result = jsQR(imageData.data, imageData.width, imageData.height, {
-              inversionAttempts: "attemptBoth",
-            });
-
-            if (!result || !result.data) {
-              reject(new Error("QRコードを検出できませんでした。"));
-              return;
-            }
-            resolve(result.data);
-          };
-          img.onerror = () => reject(new Error("画像の読み込みに失敗しました。"));
-          img.src = reader.result;
-        };
-        reader.onerror = () => reject(new Error("ファイルの読み込みに失敗しました。"));
-        reader.readAsDataURL(file);
-      });
     }
 
     function renderQuestionInputs(questions) {
@@ -451,7 +608,6 @@
         throw new Error("Web Crypto API が利用できない環境です（HTTPS または localhost で開いてください）。");
       }
 
-      // Python側パッケージ: [16B: salt] [12B: nonce] [可変: ciphertext+tag]
       const raw = base64ToBytes(encodedPayload);
       if (raw.length < 16 + 12 + 16) {
         throw new Error("暗号化データのサイズが不正です。");
@@ -489,23 +645,22 @@
       return decoder.decode(decryptedBuffer);
     }
 
+    scanQuestionsBtn.addEventListener("click", () => startCameraScan("questions"));
+    scanEncryptedBtn.addEventListener("click", () => startCameraScan("encrypted"));
+    stopCameraBtn.addEventListener("click", stopCamera);
+
     qrQuestionsInput.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
+      stopCamera();
       wipeSecret("QR画像を更新したため表示を消去しました。");
       loadedQuestions = [];
       updateReadyState();
       setStatus(questionsStatus, "idle", "解析中...");
 
       try {
-        const rawText = await decodeQrFromFile(file);
-        const parts = rawText.split(DELIMITER);
-        if (parts.length !== NUM_QUESTIONS) {
-          throw new Error(`質問数が ${parts.length} 個でした（${NUM_QUESTIONS} 個必要です）。文字化けや区切り文字を確認してください。`);
-        }
-        loadedQuestions = parts.map((s) => s.trim());
-        renderQuestionInputs(loadedQuestions);
-        setStatus(questionsStatus, "ok", `読み込み成功：${NUM_QUESTIONS} 問を検出しました。`);
+        const rawText = await decodeQrFromImageFile(file);
+        applyQuestionsPayload(rawText);
       } catch (err) {
         questionsContainer.innerHTML = `<div class="status err">${err.message}</div>`;
         setStatus(questionsStatus, "err", `失敗：${err.message}`);
@@ -515,20 +670,15 @@
     qrEncryptedInput.addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
+      stopCamera();
       wipeSecret("QR画像を更新したため表示を消去しました。");
       loadedEncryptedPayload = "";
       updateReadyState();
       setStatus(encryptedStatus, "idle", "解析中...");
 
       try {
-        const rawText = await decodeQrFromFile(file);
-        const trimmed = rawText.trim();
-        if (!trimmed) {
-          throw new Error("空のデータが読み込まれました。");
-        }
-        loadedEncryptedPayload = trimmed;
-        setStatus(encryptedStatus, "ok", `読み込み成功（${trimmed.length} 文字）。`);
-        updateReadyState();
+        const rawText = await decodeQrFromImageFile(file);
+        applyEncryptedPayload(rawText);
       } catch (err) {
         setStatus(encryptedStatus, "err", `失敗：${err.message}`);
       }
@@ -549,6 +699,7 @@
         return;
       }
 
+      stopCamera();
       wipeSecret("復号処理中...");
       isDecrypting = true;
       updateReadyState();
@@ -608,10 +759,12 @@
       wipeSecret("復号結果を消去しました。");
     });
 
-    // ページを離れる際やバックグラウンドへ移った際も表示を消去
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden && !resultCard.hidden) {
-        wipeSecret("画面が非表示になったため復号結果を消去しました。");
+      if (document.hidden) {
+        stopCamera();
+        if (!resultCard.hidden) {
+          wipeSecret("画面が非表示になったため復号結果を消去しました。");
+        }
       }
     });
   </script>
