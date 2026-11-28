@@ -183,7 +183,7 @@
 </head>
 <body>
     <h1>秘密の質問 マスターパスワード復号</h1>
-    <p class="subtitle">カメラで2枚のQRコードを読み取り、30問の解答からブラウザ上で復号します。</p>
+    <p class="subtitle">カメラで2つQRを読み取り解答x30から復号します。</p>
 
     <!-- 1. カメラでQR読み取り -->
     <section class="card">
@@ -357,8 +357,8 @@
             document.getElementById("cameraArea").style.display = "block";
             document.getElementById("cameraTargetTitle").textContent =
                 target === "questions"
-                    ? "① 秘密の質問30個QRをカメラに映してください"
-                    : "② 暗号化マスターパスワードQRをカメラに映してください";
+                    ? "① 秘密の質問30個QR読取中"
+                    : "② 暗号化マスターパスワードQR読取中";
 
             if (target === "questions") {
                 loadedQuestions = [];
