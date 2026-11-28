@@ -601,8 +601,14 @@
     }
 
     async function decryptWithArgon2idAndAesGcm(encodedPayload, joinedAnswers) {
-      if (!window.hashWasm || !window.hashWasm.argon2id) {
-        throw new Error("Argon2id ライブラリの読み込みに失敗しました。ネットワークやスクリプトを確認してください。");
+      const argon2Lib =
+        window.hashwasm ||
+        window.hashWasm ||
+        window.argon2 ||
+        (window.argon2id ? { argon2id: window.argon2id } : null);
+
+      if (!argon2Lib || typeof argon2Lib.argon2id !== "function") {
+        throw new Error("hash-wasm.js から argon2id 関数を取得できませんでした。ファイルの中身や読み込みパスを確認してください。");
       }
       if (!window.crypto || !window.crypto.subtle) {
         throw new Error("Web Crypto API が利用できない環境です（HTTPS または localhost で開いてください）。");
@@ -617,7 +623,7 @@
       const nonce = raw.slice(16, 28);
       const ctAndTag = raw.slice(28);
 
-      const keyBytes = await window.hashWasm.argon2id({
+      const keyBytes = await argon2Lib.argon2id({
         password: joinedAnswers,
         salt: salt,
         parallelism: ARGON2_PARALLELISM,
