@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>秘密の質問 マスターパスワード復号ツール</title>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hash-wasm@4.12.0/dist/argon2.umd.min.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --border: #d0d7de;
+      --text: #1f2328;
+      --muted: #57606a;
+      --accent: #0969da;
+      --accent-hover: #0550ae;
+      --danger: #cf222e;
+      --ok-bg: #dafbe1;
+      --ok-text: #116329;
+      --err-bg: #ffebe9;
+      --err-text: #82071e;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 740px;
+      margin: 0 auto;
+    }
+
+    h1 {
+      font-size: 1.25rem;
+      margin: 0 0 6px;
+    }
+
+    .subtitle {
+      font-size: 0.9rem;
+      color: var(--muted);
+      margin: 0 0 16px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .card h2 {
+      font-size: 1rem;
+      margin: 0 0 10px;
+    }
+
+    .qr-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    @media (min-width: 600px) {
+      .qr-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .qr-box {
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      background: #fafbfc;
+    }
+
+    .qr-box label {
+      display: block;
+      font-weight: 600;
+      font-size: 0.9rem;
+      margin-bottom: 6px;
+    }
+
+    input[type="file"] {
+      width: 100%;
+      font-size: 0.85rem;
+    }
+
+    .status {
+      margin-top: 8px;
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 0.82rem;
+      word-break: break-all;
+    }
+
+    .status.idle {
+      background: #eef2f6;
+      color: var(--muted);
+    }
+
+    .status.ok {
+      background: var(--ok-bg);
+      color: var(--ok-text);
+    }
+
+    .status.err {
+      background: var(--err-bg);
+      color: var(--err-text);
+    }
+
+    .q-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .q-item {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: #fcfcfd;
+    }
+
+    .q-label {
+      display: block;
+      font-size: 0.9rem;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+
+    .q-num {
+      color: var(--accent);
+      margin-right: 4px;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      padding: 9px 10px;
+      font-size: 1rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+
+    input[type="text"]:focus {
+      outline: 2px solid var(--accent);
+      border-color: var(--accent);
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    button {
+      padding: 10px 16px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      cursor: pointer;
+      background: #f6f8fa;
+      color: var(--text);
+    }
+
+    button:hover:not(:disabled) {
+      background: #eef2f6;
+    }
+
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    button.danger {
+      background: #fff5f5;
+      border-color: #f8b4b4;
+      color: var(--danger);
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .secret-box {
+      margin-top: 12px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #0d1117;
+      color: #e6edf3;
+    }
+
+    .secret-text {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.95rem;
+      word-break: break-all;
+      user-select: all;
+      margin-bottom: 10px;
+    }
+
+    .secret-meta {
+      font-size: 0.82rem;
+      color: #8b949e;
+      margin-bottom: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>秘密の質問 マスターパスワード復号ツール</h1>
+    <p class="subtitle">外部サーバーへデータは送信されません。ブラウザ上のみで Argon2id + AES-GCM 復号を行います。</p>
+
+    <section class="card">
+      <h2>1. QRコード画像（2枚）を読み込む</h2>
+      <div class="qr-grid">
+        <div class="qr-box">
+          <label for="qrQuestionsInput">① 秘密の質問30個（漢字モード）</label>
+          <input id="qrQuestionsInput" type="file" accept="image/*" />
+          <div id="questionsStatus" class="status idle">未読み込み</div>
+        </div>
+
+        <div class="qr-box">
+          <label for="qrEncryptedInput">② 暗号化マスターパスワード</label>
+          <input id="qrEncryptedInput" type="file" accept="image/*" />
+          <div id="encryptedStatus" class="status idle">未読み込み</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. 秘密の質問（30問）の解答入力</h2>
+      <div id="questionsContainer" class="q-list">
+        <div class="status idle">①のQRコードを読み込むと、30個の質問欄が表示されます。</div>
+      </div>
+
+      <div class="btn-row">
+        <button id="decryptBtn" type="button" class="primary" disabled>復号する</button>
+        <button id="clearAnswersBtn" type="button" disabled>解答をクリア</button>
+      </div>
+
+      <div id="decryptStatus" class="status idle" style="margin-top: 12px;">待機中</div>
+    </section>
+
+    <section id="resultCard" class="card" hidden>
+      <h2>3. 復号結果</h2>
+      <div id="secretMeta" class="secret-meta"></div>
+      <div class="secret-box">
+        <div id="secretText" class="secret-text"></div>
+        <div class="btn-row" style="margin-top: 8px;">
+          <button id="copySecretBtn" type="button" class="primary">コピー</button>
+          <button id="wipeSecretBtn" type="button" class="danger">今すぐ消去</button>
+        </div>
+      </div>
+      <div id="copyStatus" class="status idle" hidden></div>
+    </section>
+  </div>
+
+  <script>
+    const NUM_QUESTIONS = 30;
+    const DELIMITER = "◆";
+
+    // Argon2id パラメータ（Python側と一致）
+    const ARGON2_TIME_COST = 4;
+    const ARGON2_MEMORY_COST = 65536;
+    const ARGON2_PARALLELISM = 1;
+    const ARGON2_HASH_LEN = 32;
+
+    // 復号結果の自動消去秒数
+    const AUTO_WIPE_SECONDS = 60;
+
+    let loadedQuestions = [];
+    let loadedEncryptedPayload = "";
+    let isDecrypting = false;
+    let wipeTimerId = null;
+    let countdownIntervalId = null;
+    let remainingSeconds = AUTO_WIPE_SECONDS;
+
+    const qrQuestionsInput = document.getElementById("qrQuestionsInput");
+    const qrEncryptedInput = document.getElementById("qrEncryptedInput");
+    const questionsStatus = document.getElementById("questionsStatus");
+    const encryptedStatus = document.getElementById("encryptedStatus");
+    const questionsContainer = document.getElementById("questionsContainer");
+    const decryptBtn = document.getElementById("decryptBtn");
+    const clearAnswersBtn = document.getElementById("clearAnswersBtn");
+    const decryptStatus = document.getElementById("decryptStatus");
+    const resultCard = document.getElementById("resultCard");
+    const secretMeta = document.getElementById("secretMeta");
+    const secretText = document.getElementById("secretText");
+    const copySecretBtn = document.getElementById("copySecretBtn");
+    const wipeSecretBtn = document.getElementById("wipeSecretBtn");
+    const copyStatus = document.getElementById("copyStatus");
+
+    function setStatus(el, type, text) {
+      el.className = `status ${type}`;
+      el.textContent = text;
+    }
+
+    function stopWipeTimers() {
+      if (wipeTimerId !== null) {
+        clearTimeout(wipeTimerId);
+        wipeTimerId = null;
+      }
+      if (countdownIntervalId !== null) {
+        clearInterval(countdownIntervalId);
+        countdownIntervalId = null;
+      }
+    }
+
+    function wipeSecret(reason = "消去しました。") {
+      stopWipeTimers();
+      secretText.textContent = "";
+      secretMeta.textContent = "";
+      resultCard.hidden = true;
+      copyStatus.hidden = true;
+      copyStatus.textContent = "";
+      setStatus(decryptStatus, "idle", reason);
+    }
+
+    function startAutoWipeTimer() {
+      stopWipeTimers();
+      remainingSeconds = AUTO_WIPE_SECONDS;
+      secretMeta.textContent = `表示中：${remainingSeconds} 秒後に自動消去されます。`;
+
+      countdownIntervalId = setInterval(() => {
+        remainingSeconds -= 1;
+        if (remainingSeconds > 0) {
+          secretMeta.textContent = `表示中：${remainingSeconds} 秒後に自動消去されます。`;
+        }
+      }, 1000);
+
+      wipeTimerId = setTimeout(() => {
+        wipeSecret("制限時間（60秒）が経過したため、復号結果を自動消去しました。");
+      }, AUTO_WIPE_SECONDS * 1000);
+    }
+
+    function decodeQrFromFile(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement("canvas");
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+            const maxDim = 1600;
+            let width = img.naturalWidth;
+            let height = img.naturalHeight;
+            if (width > maxDim || height > maxDim) {
+              const scale = Math.min(maxDim / width, maxDim / height);
+              width = Math.round(width * scale);
+              height = Math.round(height * scale);
+            }
+
+            canvas.width = width;
+            canvas.height = height;
+            ctx.drawImage(img, 0, 0, width, height);
+
+            const imageData = ctx.getImageData(0, 0, width, height);
+            const result = jsQR(imageData.data, imageData.width, imageData.height, {
+              inversionAttempts: "attemptBoth",
+            });
+
+            if (!result || !result.data) {
+              reject(new Error("QRコードを検出できませんでした。"));
+              return;
+            }
+            resolve(result.data);
+          };
+          img.onerror = () => reject(new Error("画像の読み込みに失敗しました。"));
+          img.src = reader.result;
+        };
+        reader.onerror = () => reject(new Error("ファイルの読み込みに失敗しました。"));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function renderQuestionInputs(questions) {
+      questionsContainer.innerHTML = "";
+      questions.forEach((qText, idx) => {
+        const item = document.createElement("div");
+        item.className = "q-item";
+
+        const label = document.createElement("label");
+        label.className = "q-label";
+        label.htmlFor = `ans_${idx}`;
+
+        const numSpan = document.createElement("span");
+        numSpan.className = "q-num";
+        numSpan.textContent = `Q${idx + 1}.`;
+
+        label.appendChild(numSpan);
+        label.appendChild(document.createTextNode(qText || "(質問文なし)"));
+
+        const input = document.createElement("input");
+        input.type = "text";
+        input.id = `ans_${idx}`;
+        input.dataset.index = String(idx);
+        input.autocomplete = "off";
+        input.spellcheck = false;
+        input.placeholder = `解答 ${idx + 1}`;
+
+        item.appendChild(label);
+        item.appendChild(input);
+        questionsContainer.appendChild(item);
+      });
+
+      clearAnswersBtn.disabled = false;
+      updateReadyState();
+    }
+
+    function updateReadyState() {
+      const hasQuestions = loadedQuestions.length === NUM_QUESTIONS;
+      const hasEncrypted = loadedEncryptedPayload.length > 0;
+      decryptBtn.disabled = isDecrypting || !(hasQuestions && hasEncrypted);
+    }
+
+    function base64ToBytes(b64) {
+      const clean = b64.replace(/\s+/g, "");
+      const binaryStr = atob(clean);
+      const bytes = new Uint8Array(binaryStr.length);
+      for (let i = 0; i < binaryStr.length; i++) {
+        bytes[i] = binaryStr.charCodeAt(i);
+      }
+      return bytes;
+    }
+
+    async function decryptWithArgon2idAndAesGcm(encodedPayload, joinedAnswers) {
+      if (!window.hashWasm || !window.hashWasm.argon2id) {
+        throw new Error("Argon2id ライブラリの読み込みに失敗しました。ネットワークやスクリプトを確認してください。");
+      }
+      if (!window.crypto || !window.crypto.subtle) {
+        throw new Error("Web Crypto API が利用できない環境です（HTTPS または localhost で開いてください）。");
+      }
+
+      // Python側パッケージ: [16B: salt] [12B: nonce] [可変: ciphertext+tag]
+      const raw = base64ToBytes(encodedPayload);
+      if (raw.length < 16 + 12 + 16) {
+        throw new Error("暗号化データのサイズが不正です。");
+      }
+
+      const salt = raw.slice(0, 16);
+      const nonce = raw.slice(16, 28);
+      const ctAndTag = raw.slice(28);
+
+      const keyBytes = await window.hashWasm.argon2id({
+        password: joinedAnswers,
+        salt: salt,
+        parallelism: ARGON2_PARALLELISM,
+        iterations: ARGON2_TIME_COST,
+        memorySize: ARGON2_MEMORY_COST,
+        hashLength: ARGON2_HASH_LEN,
+        outputType: "binary",
+      });
+
+      const cryptoKey = await window.crypto.subtle.importKey(
+        "raw",
+        keyBytes,
+        { name: "AES-GCM" },
+        false,
+        ["decrypt"]
+      );
+
+      const decryptedBuffer = await window.crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: nonce },
+        cryptoKey,
+        ctAndTag
+      );
+
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      return decoder.decode(decryptedBuffer);
+    }
+
+    qrQuestionsInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      wipeSecret("QR画像を更新したため表示を消去しました。");
+      loadedQuestions = [];
+      updateReadyState();
+      setStatus(questionsStatus, "idle", "解析中...");
+
+      try {
+        const rawText = await decodeQrFromFile(file);
+        const parts = rawText.split(DELIMITER);
+        if (parts.length !== NUM_QUESTIONS) {
+          throw new Error(`質問数が ${parts.length} 個でした（${NUM_QUESTIONS} 個必要です）。文字化けや区切り文字を確認してください。`);
+        }
+        loadedQuestions = parts.map((s) => s.trim());
+        renderQuestionInputs(loadedQuestions);
+        setStatus(questionsStatus, "ok", `読み込み成功：${NUM_QUESTIONS} 問を検出しました。`);
+      } catch (err) {
+        questionsContainer.innerHTML = `<div class="status err">${err.message}</div>`;
+        setStatus(questionsStatus, "err", `失敗：${err.message}`);
+      }
+    });
+
+    qrEncryptedInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      wipeSecret("QR画像を更新したため表示を消去しました。");
+      loadedEncryptedPayload = "";
+      updateReadyState();
+      setStatus(encryptedStatus, "idle", "解析中...");
+
+      try {
+        const rawText = await decodeQrFromFile(file);
+        const trimmed = rawText.trim();
+        if (!trimmed) {
+          throw new Error("空のデータが読み込まれました。");
+        }
+        loadedEncryptedPayload = trimmed;
+        setStatus(encryptedStatus, "ok", `読み込み成功（${trimmed.length} 文字）。`);
+        updateReadyState();
+      } catch (err) {
+        setStatus(encryptedStatus, "err", `失敗：${err.message}`);
+      }
+    });
+
+    clearAnswersBtn.addEventListener("click", () => {
+      const inputs = questionsContainer.querySelectorAll("input[type='text']");
+      inputs.forEach((inp) => {
+        inp.value = "";
+      });
+      wipeSecret("解答をクリアし、表示を消去しました。");
+    });
+
+    decryptBtn.addEventListener("click", async () => {
+      if (isDecrypting) return;
+      if (loadedQuestions.length !== NUM_QUESTIONS || !loadedEncryptedPayload) {
+        setStatus(decryptStatus, "err", "2枚のQRコードを読み込んでから実行してください。");
+        return;
+      }
+
+      wipeSecret("復号処理中...");
+      isDecrypting = true;
+      updateReadyState();
+      setStatus(decryptStatus, "idle", "Argon2id で鍵を導出中（数秒かかる場合があります）...");
+
+      try {
+        const inputs = Array.from(questionsContainer.querySelectorAll("input[type='text']"));
+        const answers = inputs.map((inp) => inp.value.trim());
+        const joinedAnswers = answers.join(DELIMITER);
+
+        const plaintext = await decryptWithArgon2idAndAesGcm(loadedEncryptedPayload, joinedAnswers);
+
+        secretText.textContent = plaintext;
+        resultCard.hidden = false;
+        setStatus(decryptStatus, "ok", "復号に成功しました。");
+        startAutoWipeTimer();
+      } catch (err) {
+        resultCard.hidden = true;
+        setStatus(
+          decryptStatus,
+          "err",
+          "復号に失敗しました。30問すべての解答が完全一致しているか、QRコードが正しいか確認してください。"
+        );
+      } finally {
+        isDecrypting = false;
+        updateReadyState();
+      }
+    });
+
+    copySecretBtn.addEventListener("click", async () => {
+      const value = secretText.textContent;
+      if (!value) return;
+
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(value);
+        } else {
+          const tempArea = document.createElement("textarea");
+          tempArea.value = value;
+          tempArea.setAttribute("readonly", "");
+          tempArea.style.position = "fixed";
+          tempArea.style.left = "-9999px";
+          document.body.appendChild(tempArea);
+          tempArea.select();
+          document.execCommand("copy");
+          document.body.removeChild(tempArea);
+        }
+        copyStatus.hidden = false;
+        setStatus(copyStatus, "ok", "クリップボードにコピーしました。");
+      } catch (err) {
+        copyStatus.hidden = false;
+        setStatus(copyStatus, "err", "コピーに失敗しました。表示テキストを選択して手動コピーしてください。");
+      }
+    });
+
+    wipeSecretBtn.addEventListener("click", () => {
+      wipeSecret("復号結果を消去しました。");
+    });
+
+    // ページを離れる際やバックグラウンドへ移った際も表示を消去
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && !resultCard.hidden) {
+        wipeSecret("画面が非表示になったため復号結果を消去しました。");
+      }
+    });
+  </script>
+</body>
+</html>
