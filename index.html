@@ -544,7 +544,7 @@
                 numSpan.textContent = `Q${idx + 1}.`;
 
                 label.appendChild(numSpan);
-                label.appendChild(document.createTextNode(qText || "(質問文なし)"));
+                label.appendChild(document.createTextNode(`${qText || "(質問文なし)"}?`));
 
                 const input = document.createElement("input");
                 input.type = "text";
