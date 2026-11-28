@@ -254,8 +254,7 @@
         // 自動消去（60秒）
         const AUTO_WIPE_SECONDS = 60;
 
-        // ZXing / カメラ状態
-        const reader = new ZXing.QRCodeReader();
+        // カメラ・スキャン状態
         const video = document.getElementById("video");
         const workCanvas = document.createElement("canvas");
         const workCtx = workCanvas.getContext("2d", { willReadFrequently: true });
@@ -426,7 +425,17 @@
             document.getElementById("cameraArea").style.display = "none";
         }
 
+        function getZxingLib() {
+            return window.ZXing || window.ZXingBrowser || window.ZXingLibrary || null;
+        }
+
         function decodeWithZxing(imageData) {
+            const zxing = getZxingLib();
+            if (!zxing || !zxing.QRCodeReader || !zxing.RGBLuminanceSource || !zxing.BinaryBitmap || !zxing.HybridBinarizer) {
+                return null;
+            }
+
+            const zxingReader = new zxing.QRCodeReader();
             const rgba = imageData.data;
             const width = imageData.width;
             const height = imageData.height;
@@ -436,17 +445,11 @@
                 luminances[j] = (rgba[i] * 19595 + rgba[i + 1] * 38470 + rgba[i + 2] * 7471) >> 16;
             }
 
-            const luminanceSource = new ZXing.RGBLuminanceSource(luminances, width, height);
-            const binaryBitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(luminanceSource));
+            const luminanceSource = new zxing.RGBLuminanceSource(luminances, width, height);
+            const binaryBitmap = new zxing.BinaryBitmap(new zxing.HybridBinarizer(luminanceSource));
 
             try {
-                const res = reader.decode(binaryBitmap);
-                if (res && typeof res.text === "string") return res.text;
-            } catch (_) {}
-
-            try {
-                const invBitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(luminanceSource.invert()));
-                const res = reader.decode(invBitmap);
+                const res = zxingReader.decode(binaryBitmap);
                 if (res && typeof res.text === "string") return res.text;
             } catch (_) {}
 
@@ -469,16 +472,13 @@
                     workCtx.drawImage(video, 0, 0, width, height);
                     const imageData = workCtx.getImageData(0, 0, width, height);
 
-                    // 1. まず jsQR で高速チェック
                     const qrCode = jsQR(imageData.data, width, height);
                     if (qrCode && typeof qrCode.data === "string" && qrCode.data.length > 0) {
-                        // 漢字モード等を確実に扱うため ZXing でも再デコードを試行し、取れなければ jsQR の結果を使う
                         const zxingText = decodeWithZxing(imageData);
                         onQrDecoded(zxingText !== null ? zxingText : qrCode.data);
                         return;
                     }
 
-                    // 2. jsQR で見つからない場合は ZXing で直接デコード
                     const zxingText = decodeWithZxing(imageData);
                     if (zxingText !== null) {
                         onQrDecoded(zxingText);
