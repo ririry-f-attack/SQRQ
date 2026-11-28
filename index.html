@@ -718,10 +718,13 @@
         startAutoWipeTimer();
       } catch (err) {
         resultCard.hidden = true;
+        const detail = err && (err.message || String(err))
+          ? `${err.name || "Error"}: ${err.message || err}`
+          : "不明なエラー";
         setStatus(
           decryptStatus,
           "err",
-          "復号に失敗しました。30問すべての解答が完全一致しているか、QRコードが正しいか確認してください。"
+          `復号に失敗しました（${detail}）。30問の解答・QRコード・暗号化時のExcelを確認してください。`
         );
       } finally {
         isDecrypting = false;
