@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>秘密の質問 マスターパスワード復号</title>
+    <title>秘密の質問 QR復号ツール</title>
     <!-- ローカルライブラリの読み込み -->
     <script type="text/javascript" src="jsQR.min.js"></script>
     <script type="text/javascript" src="zxing-library.min.js"></script>
@@ -182,21 +182,21 @@
     </style>
 </head>
 <body>
-    <h1>秘密の質問 マスターパスワード復号</h1>
-    <p class="subtitle">カメラで2つQRを読み取り解答x30から復号します。</p>
+    <h1>秘密の質問 QR復号ツール</h1>
+    <p class="subtitle">カメラで2つQRを読み取り、解答x30から復号します。</p>
 
     <!-- 1. カメラでQR読み取り -->
     <section class="card">
         <h2>1. QRコード（2枚）をカメラで読み取る</h2>
         <div class="qr-grid">
             <div class="qr-box">
-                <div class="qr-title">① 秘密の質問30個（漢字モード）</div>
+                <div class="qr-title">① 秘密の質問30個</div>
                 <button id="scanQBtn" type="button" class="primary" style="width: 100%;" onclick="startScan('questions')">📷 ①をスキャン</button>
                 <div id="qStatus" class="status idle">未読み込み</div>
             </div>
 
             <div class="qr-box">
-                <div class="qr-title">② 暗号化マスターパスワード</div>
+                <div class="qr-title">② 暗号化テキスト</div>
                 <button id="scanEncBtn" type="button" class="primary" style="width: 100%;" onclick="startScan('encrypted')">📷 ②をスキャン</button>
                 <div id="encStatus" class="status idle">未読み込み</div>
             </div>
@@ -214,7 +214,7 @@
 
     <!-- 2. 30問の解答入力 -->
     <section class="card">
-        <h2>2. 秘密の質問（30問）の解答入力</h2>
+        <h2>2. 秘密の質問（30問）の解答を入力</h2>
         <div id="questionsContainer" class="q-list">
             <div class="status idle">①のQRコードを読み込むと、30個の質問欄が表示されます。</div>
         </div>
@@ -358,7 +358,7 @@
             document.getElementById("cameraTargetTitle").textContent =
                 target === "questions"
                     ? "① 秘密の質問30個QR読取中"
-                    : "② 暗号化マスターパスワードQR読取中";
+                    : "② 暗号化テキストQR読取中";
 
             if (target === "questions") {
                 loadedQuestions = [];
